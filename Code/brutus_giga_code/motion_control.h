@@ -1,3 +1,5 @@
+// Arduino GIGA Code written by Kevin & Ruairi
+
 #pragma once // Avoid processing header file multiple times
 #include <stdint.h>
 
