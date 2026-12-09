@@ -1,3 +1,5 @@
+// Arduino GIGA Code written by Kevin & Ruairi
+
 //Libraries
 
 #include <WiFi.h> // Allows WiFi Functionality 
