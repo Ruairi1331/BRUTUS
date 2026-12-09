@@ -1,3 +1,5 @@
+# Python code written by Kevin & Ruairi
+
 """Serve the BRUTUS GIGA Motion viewer and relay its UDP packets."""
 import argparse
 import csv
