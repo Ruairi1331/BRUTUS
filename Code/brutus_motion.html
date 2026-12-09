@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BRUTUS · GIGA Motion Controller</title>
+<style>
+:root{--bg:#0b0f14;--panel:#111922;--line:#223142;--text:#d7e2ee;--mute:#8aa0b5;--acc:#35b6ff;--warn:#ffb020;--bad:#ff4d4f;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+*,*::before,*::after{box-sizing:inherit}
+#app{display:grid;grid-template-columns:minmax(310px,360px) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:100%}
+header{grid-column:1/-1;background:var(--panel);border:1px solid var(--line);padding:8px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+aside{background:var(--panel);border:1px solid var(--line);padding:4px 10px 10px;overflow-y:auto}
+#view{position:relative;min-width:0;min-height:0;overflow:hidden}
+#cams{position:absolute;left:8px;top:8px;display:flex;gap:6px;z-index:2}
+button{background:#182533;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer;touch-action:none}
+button:hover{border-color:var(--acc)}
+#stop{background:var(--bad);color:#fff;border-color:var(--bad);font-weight:700}#stop.latched{outline:3px solid var(--warn)}
+input[type=text]{background:#0b121a;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:3px 5px;font:inherit}
+h3{margin:12px 0 6px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--acc)}
+.mute{color:var(--mute)}.small{font-size:11px}.sp{flex:1}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+#livePlot{display:block;width:100%;height:180px;background:#0b121a;border:1px solid var(--line);border-radius:4px}
+#livePanel select{background:#0b121a;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:3px 5px;font:inherit}
+#livePanel table{border-collapse:collapse;text-align:left;font-size:12px;margin-bottom:6px}
+#livePanel th,#livePanel td{padding:2px 8px 2px 0}
+#liveLevels{list-style:none;margin:8px 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:3px 8px;font-size:11px;font-variant-numeric:tabular-nums}
+#liveLevels b{border-bottom:2px solid var(--channel-color);margin-right:3px}
+summary{cursor:pointer}
+#profileName{width:150px}
+.warn{color:var(--warn);font-weight:700}
+@media(max-width:700px){html,body{height:auto;min-height:100%}#app{display:flex;flex-direction:column;height:auto}#view{order:1;height:55vh;flex:none}aside{order:2;overflow:visible}}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+ <b>BRUTUS</b><span class="mute">GIGA Motion Controller</span><span class="sp"></span>
+ <button id="stop">STOP (Space)</button>
+</header>
+<aside>
+ <section id="livePanel">
+  <h3>Live GIGA</h3><p id="liveStatus" aria-live="polite">Waiting for data</p>
+  <p id="liveConnection" class="mute small"></p>
+  <p id="stopStatus" aria-live="polite" class="mute small"></p>
+  <div class="row"><button id="startCal" disabled>Start calibration</button></div>
+  <div id="calAvailability" class="mute small">Waiting for live GIGA data.</div>
+  <p id="calResult" class="small" aria-live="polite"></p>
+  <div class="row"><label for="plotMode">Plot</label><select id="plotMode"><option value="raw">Raw ADC counts</option><option value="level">Calibrated activation (%)</option></select></div>
+  <canvas id="livePlot" role="img" aria-label="12-second plot of A0 through A3"></canvas>
+  <ul id="liveLevels" aria-label="Latest channel readings"></ul>
+  <p id="liveCalibration" class="warn small" hidden></p>
+  <details>
+   <summary>Automatic calibration values</summary>
+   <p id="calibrationValuesStatus" class="mute small"></p>
+   <table aria-label="Automatic calibration in ADC counts"><thead><tr><th scope="col">Pin</th><th scope="col">Rest</th><th scope="col">Peak</th><th scope="col">Activate</th><th scope="col">Release</th></tr></thead><tbody id="calibrationRows"></tbody></table>
+  </details>
+  <details>
+   <summary>Calibration profiles</summary>
+   <div class="row"><label for="profileName">Name</label><input id="profileName" type="text" value="Demo" maxlength="60"></div>
+   <div class="row"><button id="saveProfile" disabled>Save calibration</button><button id="loadProfile">Load calibration</button></div>
+   <input id="profileFile" type="file" accept=".json,application/json" hidden>
+   <p id="profileValues" class="small"></p>
+   <p id="profileStatus" class="small" role="status"></p>
+  </details>
+  <details>
+   <summary>Guided trials and CSV downloads</summary>
+   <p class="small mute">The guided-trial CSV includes cues, EMG, joint angles, and pauses.</p>
+   <p id="trialAvailability" class="small mute"></p>
+   <div class="row">
+    <label for="movement">Cue</label>
+    <select id="movement">
+     <option value="forward">Forward raise</option>
+     <option value="side">Side raise</option>
+     <option value="across">Across-chest reach</option>
+     <option value="raised_right_to_left">Raised arm: right to left</option>
+     <option value="raised_left_to_right">Raised arm: left to right</option>
+     <option value="shrug">Shrug</option>
+     <option value="overhead">Overhead raise</option>
+     <option value="elbow">Elbow bend control</option>
+     <option value="squeeze">Hand squeeze control</option>
+     <option value="rest">60-second rest check</option>
+    </select>
+   </div>
+   <div class="row"><button id="startTrial" disabled>Start trial</button><button id="cancelTrial" disabled>Cancel</button></div>
+   <p id="trialCue" aria-live="polite"></p>
+   <button id="downloadLocalTrials" type="button" hidden>Download guided-trial CSV</button>
+  </details>
+  <div class="row"><button id="recordCsv" type="button">Start CSV recording</button></div>
+  <p id="csvStatus" class="mute small">Start before restarting the GIGA to capture calibration.</p>
+  <p class="mute small">A0 Shoulder forward · A1 Shrug → hand close · A2 Mid delt → side lift · A3 Chest → elbow bend (takes priority)</p>
+  <p class="mute small">Briefly hold the raised starting position, then sweep at the same height. Relax to lower.</p>
+  <h3>Active command</h3><div id="cmds">None</div>
+ </section>
+</aside>
+<main id="view"><div id="cams"><button data-c="front">Front</button><button data-c="side">Side</button><button data-c="rear">Rear</button><button data-c="reset">Reset view</button></div></main>
+</div>
+<script src="/vendor/three.min.js"></script>
+<script src="/vendor/OrbitControls.js"></script>
+<script src="/motion_trials.js"></script>
+<script>
+const $=id=>document.getElementById(id),rad=d=>d*Math.PI/180;
+if (!window.THREE || !THREE.OrbitControls || typeof BRUTUSTrials === 'undefined') {
+  const link = document.createElement('a');
+  link.href = 'http://127.0.0.1:8020/';
+  link.textContent = 'Open BRUTUS in your browser';
+  link.style.color = 'var(--acc)';
+  $('view').replaceChildren('Run Start-BRUTUS-Motion.cmd if the bridge is closed. ', link);
+  throw new Error('BRUTUS scripts unavailable. Open the simulator through the local server.');
+}
+
+const COMMAND_LABELS = {
+  hold: 'Hold', home: 'Lower to rest', shoulder_rotation: 'Forward raise', shoulder_lift: 'Side raise',
+  elbow: 'Elbow bend', hand_grip: 'Hand close', raised_right_to_left: 'Raised sweep: right to left',
+  raised_left_to_right: 'Raised sweep: left to right',
+};
+const PAUSE_LABELS = {
+  calibration_in_progress: 'Calibration in progress',
+  release_to_arm: 'Relax to arm',
+  input_rail_fault: 'Input near the ADC limit. Motion paused.',
+  no_calibrated_channels: 'Calibration failed. Check the signals and calibrate again.',
+  no_clear_command: 'Waiting for a clear movement command.',
+  shoulder_needs_reset: 'Relax to lower and reset the shoulder.',
+  stop_latched: 'STOP latched on the GIGA.',
+  at_rest: 'Arm at rest',
+  target_reached: 'Target reached',
+  joint_limit: 'Joint limit reached',
+};
+const LIVE_TIMEOUT = 250;
+let displayedMotion = null, displayHold = false;
+let stopBusy = false, stopQueued = false;
+
+/* ---------- 3D model: procedural geometry, joints chained ---------- */
+const view=$('view'),scene=new THREE.Scene();scene.background=new THREE.Color(0x0b0f14);
+const camera=new THREE.PerspectiveCamera(45,1,.1,100),renderer=new THREE.WebGLRenderer({antialias:true});
+view.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xbfd8ff,0x1a2430,.9));
+const dl=new THREE.DirectionalLight(0xffffff,.8);dl.position.set(-4,6,5);scene.add(dl);
+const grid=new THREE.GridHelper(10,20,0x35b6ff,0x1c2a38);grid.position.y=-1.3;scene.add(grid);
+const mat=(c,o)=>new THREE.MeshStandardMaterial(Object.assign({color:c,metalness:.3,roughness:.55},o||{}));
+const cyl=(r,h,c)=>{const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,24),mat(c));m.position.y=-h/2;return m};
+const ball=(r,c)=>new THREE.Mesh(new THREE.SphereGeometry(r,24,16),mat(c));
+const box=(w,h,d,c,o)=>new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c,o));
+const SH=2.4;
+const torso=box(1.6,2.8,.8,0x4a6a88,{transparent:true,opacity:.18});torso.position.set(.95,1.1,0);scene.add(torso);
+const mount=box(.5,.7,.6,0x5b7b99);mount.position.set(0,SH,0);scene.add(mount);
+const shoulder=new THREE.Group();shoulder.position.set(0,SH,0);scene.add(shoulder);
+const lift=new THREE.Group(),rot=new THREE.Group(),elbow=new THREE.Group(),hand=new THREE.Group();
+shoulder.add(lift);lift.add(rot);
+rot.add(ball(.32,0x35b6ff),cyl(.2,1.5,0x6f8fb0));
+elbow.position.y=-1.5;rot.add(elbow);elbow.add(ball(.26,0xffb020),cyl(.17,1.3,0x2fb5a3));
+hand.position.y=-1.3;elbow.add(hand);
+const palm=box(.5,.55,.18,0xe8873a);palm.position.y=-.28;hand.add(palm);
+const mk=(x,y,l1,l2,c)=>{const g1=new THREE.Group();g1.position.set(x,y,0);g1.add(cyl(.04,l1,c));const g2=new THREE.Group();g2.position.y=-l1;g2.add(cyl(.035,l2,c));g1.add(g2);hand.add(g1);return{g1,g2}};
+const fingers=[-.18,-.06,.06,.18].map(x=>mk(x,-.55,.28,.22,0xf2c9a0));
+const thumb=mk(-.3,-.25,.24,.2,0xf2c9a0);
+function pose(){
+ const [shoulderLift, rotation, elbowAngle, grip, sweep] = (displayedMotion?.angles ?? [0,0,0,0,0]).map(a => rad(a / 100));
+ shoulder.rotation.y=sweep;
+ lift.rotation.z=-shoulderLift;rot.rotation.x=-rotation;elbow.rotation.x=-elbowAngle;
+ fingers.forEach(f=>{f.g1.rotation.x=-grip*.9;f.g2.rotation.x=-grip*1.1});
+ thumb.g1.rotation.z=grip*.6;thumb.g1.rotation.x=-grip*.3;thumb.g2.rotation.z=grip*.8;
+}
+const controls=new THREE.OrbitControls(camera,renderer.domElement);controls.enableDamping=true;
+const CAM={front:[0,1.2,7.5],side:[-7.5,1.2,0],rear:[0,1.2,-7.5],reset:[-4.5,2.4,6.5]};
+function setCam(k){camera.position.set(...CAM[k]);controls.target.set(0,1,0);controls.update()}
+document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>setCam(b.dataset.c));setCam('reset');
+new ResizeObserver(()=>{const w=view.clientWidth,h=view.clientHeight;if(w&&h){renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix()}}).observe(view);
+
+/* ---------- Display and board controls ---------- */
+function freshPacket(now = performance.now()) {
+  const current = samples.at(-1);
+  return bridgeConnected && current && now - current.at < LIVE_TIMEOUT ? current.packet : null;
+}
+
+async function sendStop(stopped) {
+  if (stopped) {
+    displayHold = true;
+    recordTrialPose(performance.now());
+    BRUTUSTrials.cancel();
+  }
+  if (stopBusy) {
+    if (stopped) stopQueued = true;
+    return;
+  }
+  stopBusy = true;
+  try {
+    $('stopStatus').textContent = stopped ? 'Sending STOP to the GIGA…' : 'Requesting release…';
+    const message = await BRUTUSTrials.post('/stop', {stopped});
+    displayHold = stopped || stopQueued;
+    $('stopStatus').textContent = message;
+  } catch (error) {
+    $('stopStatus').textContent = error.message + (displayHold ? ' Display held.' : '');
+  } finally {
+    stopBusy = false;
+    if (stopQueued) {
+      stopQueued = false;
+      sendStop(true);
+    }
+  }
+}
+
+$('stop').onclick = () => sendStop(samples.at(-1)?.packet.motion.stopped !== 1);
+addEventListener('keydown', event => {
+  if (event.code !== 'Space' || event.repeat || event.target.closest?.('input, select, textarea, button, summary, a')) return;
+  event.preventDefault();
+  sendStop(true);
+});
+
+let ui = 0;
+function tick(now) {
+  requestAnimationFrame(tick);
+  pose();
+  controls.update();
+  renderer.render(scene, camera);
+  recordTrialPose(now);
+  if (now - ui > 100) {
+    ui = now;
+    refreshLive(now);
+  }
+}
+const adc = value => Number.isInteger(value) && value >= 0 && value <= 4095;
+
+const calibrationInputs = ['A0', 'A1', 'A2', 'A3'];
+
+const CAL_READOUT = ['baseline', 'peak', 'activate', 'release'];
+$('calibrationRows').innerHTML = calibrationInputs.map((pin, i) =>
+  `<tr><th scope="row">${pin}</th>${CAL_READOUT.map(key => `<td id="cal-${key}-${i}">—</td>`).join('')}</tr>`
+).join('');
+
+function calibrationValue(packet, key, i) {
+  const count = packet?.cal?.[key]?.[i];
+  return adc(count) ? count : null;
+}
+
+function refreshCalibrationValues(packet) {
+  $('calibrationValuesStatus').textContent = packet?.cal ? '' : 'Waiting for calibration values.';
+  calibrationInputs.forEach((_, i) => {
+    for (const key of CAL_READOUT) {
+      const cell = $('cal-' + key + '-' + i);
+      const value = String(calibrationValue(packet, key, i) ?? '—');
+      if (cell.textContent !== value) cell.textContent = value;
+    }
+  });
+}
+
+function validProfileChannels(channels) {
+  return Array.isArray(channels) && channels.length === 4 && channels.some(Boolean) &&
+    channels.every(pin => pin === null || (pin && adc(pin.baseline) && adc(pin.peak) &&
+      adc(pin.on) && adc(pin.off) && pin.baseline <= pin.off && pin.off < pin.on && pin.on < 4010));
+}
+
+function currentProfile(packet) {
+  if (packet?.stage !== 10 || (packet.fault & packet.valid) || packet.motion.stopped ||
+      BRUTUSTrials.isActive() || BRUTUSTrials.isCalibrating()) return null;
+  const channels = calibrationInputs.map((_, i) => packet.valid & (1 << i) ? {
+    baseline: calibrationValue(packet, 'baseline', i), peak: calibrationValue(packet, 'peak', i),
+    on: calibrationValue(packet, 'activate', i), off: calibrationValue(packet, 'release', i),
+  } : null);
+  return validProfileChannels(channels) ? channels : null;
+}
+
+$('saveProfile').onclick = () => {
+  const channels = displayHold ? null : currentProfile(freshPacket());
+  if (!channels) return;
+  const name = $('profileName').value.trim() || 'Demo';
+  const data = {version: 1, name, savedAt: new Date().toISOString(), channels};
+  BRUTUSTrials.download('BRUTUS-' + name.replace(/[^a-z0-9_-]+/gi, '-') + '-calibration.json',
+    [JSON.stringify(data, null, 2)], 'application/json');
+  $('profileStatus').textContent = 'Calibration downloaded.';
+};
+
+$('loadProfile').onclick = () => $('profileFile').click();
+$('profileFile').onchange = async event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  $('profileValues').textContent = '';
+  try {
+    if (file.size > 8192) throw new Error();
+    const data = JSON.parse(await file.text());
+    if (data?.version !== 1 || typeof data.name !== 'string' || data.name.length > 60 ||
+        !validProfileChannels(data.channels)) throw new Error();
+    $('profileName').value = data.name;
+    $('profileValues').textContent = data.channels.map((pin, i) => calibrationInputs[i] + (pin ?
+      ' On ' + pin.on + ' / Off ' + pin.off : ' uncalibrated')).join(' · ');
+    $('profileStatus').textContent = 'Loaded ' + data.name + ' for viewing.';
+  } catch {
+    $('profileStatus').textContent = 'Choose a valid BRUTUS calibration JSON file.';
+  }
+};
+
+const CAL_COLUMNS = [
+  ['filtered', 'filtered_adc'], ['baseline', 'rest_baseline_adc'], ['restMax', 'rest_max_adc'],
+  ['peak', 'calibration_peak_adc'], ['activate', 'auto_activate_adc'], ['release', 'auto_release_adc']
+];
+const CSV_COLUMNS = ['received_utc', 'elapsed_ms', 'receive_gap_ms', 'boot', 'sequence', 'calibration_stage',
+  'calibration_cue', 'rest_sample_count', 'arduino_ready', 'arduino_relaxed', 'stop_latched',
+  ...calibrationInputs.flatMap(pin => ['raw_adc', 'activation_pct', 'calibrated', 'rail',
+    ...CAL_COLUMNS.map(([, column]) => column)].map(column => `${pin}_${column}`)), 'giga_motion_command', 'giga_pause_reason'];
+let recording = null;
+
+function calibrationCue(stage) {
+  if (stage === 0) return 'settling';
+  if (stage === 1) return 'rest';
+  if (stage === 10) return 'complete';
+  return (stage % 2 ? 'contract_' : 'prepare_') + calibrationInputs[Math.floor((stage - 2) / 2)];
+}
+
+function appendCsvReading(packet, now) {
+  if (!recording) return;
+  const elapsed = now - recording.start;
+  const row = [new Date(recording.utc + elapsed).toISOString(), elapsed.toFixed(1),
+    recording.previous === null ? '' : (now - recording.previous).toFixed(1), packet.boot, packet.seq, packet.stage,
+    calibrationCue(packet.stage), packet.cal?.samples ?? '',
+    packet.ready, packet.relaxed, packet.motion.stopped];
+  calibrationInputs.forEach((_, i) => {
+    const bit = 1 << i;
+    const calibrated = Boolean(packet.valid & bit);
+    row.push(packet.raw[i], calibrated ? (packet.level[i] / 10).toFixed(1) : '', Number(calibrated),
+      Number(Boolean(packet.fault & bit)), ...CAL_COLUMNS.map(([key]) => calibrationValue(packet, key, i) ?? ''));
+  });
+  row.push(packet.motion.command, packet.motion.pause);
+  recording.rows.push(row.join(','));
+  recording.previous = now;
+}
+
+$('recordCsv').onclick = () => {
+  const button = $('recordCsv'), status = $('csvStatus');
+  if (!recording) {
+    recording = {start: performance.now(), utc: Date.now(), previous: null, rows: []};
+    button.textContent = 'Stop and download CSV';
+    status.textContent = 'Recording · waiting for readings';
+    return;
+  }
+  const {utc, rows} = recording;
+  recording = null;
+  button.textContent = 'Start CSV recording';
+  if (!rows.length) {
+    status.textContent = 'No readings captured. Check the GIGA connection and start again.';
+    return;
+  }
+  BRUTUSTrials.download('brutus-emg-' + new Date(utc).toISOString().slice(0, 19).replaceAll(':', '-') + '.csv',
+    [CSV_COLUMNS.join(','), '\r\n', rows.join('\r\n'), '\r\n']);
+  status.textContent = `CSV download started · ${rows.length} readings.`;
+};
+
+const PLOT_WINDOW = 12000;
+const PLOT_COLORS = ['#35b6ff', '#ffb020', '#3ddc97', '#ec8cfa'];
+const samples = [];
+let bridgeConnected = false;
+const plot = $('livePlot');
+const ctx = plot.getContext('2d');
+$('liveLevels').innerHTML = calibrationInputs.map((input, i) =>
+  `<li><b style="--channel-color:${PLOT_COLORS[i]}">${input}</b> <span id="liveReading${i}">—</span></li>`
+).join('');
+
+function recordLiveSample(packet, now) {
+  const previous = samples.at(-1);
+  const sameBoot = previous && previous.packet.boot === packet.boot;
+  const advance = sameBoot ? (packet.seq - previous.packet.seq) >>> 0 : 0;
+  const gap = previous ? now - previous.at : 0;
+  samples.push({ packet, at: now, gap, interrupted: !sameBoot || advance !== 1 || gap >= LIVE_TIMEOUT });
+  while (samples[0].at < now - PLOT_WINDOW) samples.shift();
+  appendCsvReading(packet, now);
+}
+
+function drawLivePlot(now) {
+  const {clientWidth: width, clientHeight: height} = plot;
+  if (!ctx || !width || !height) return;
+  const scale = Math.min(window.devicePixelRatio || 1, 2);
+  if (plot.width !== Math.round(width * scale)) plot.width = Math.round(width * scale);
+  if (plot.height !== Math.round(height * scale)) plot.height = Math.round(height * scale);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const raw = $('plotMode').value === 'raw';
+  const end = Math.min(now, (samples.at(-1)?.at ?? now) + LIVE_TIMEOUT);
+  const visible = samples.filter(sample => sample.at > end - PLOT_WINDOW);
+  const counts = raw && visible.length ? visible.flatMap(({packet}) => packet.raw) : [];
+  const low = counts.length ? Math.max(0, 50 * Math.floor((Math.min(...counts) - 25) / 50)) : 0;
+  const high = counts.length ? Math.min(4095, 50 * Math.ceil((Math.max(...counts) + 25) / 50)) : raw ? 4095 : 100;
+  const left = 33, right = width - 8, top = 10, bottom = height - 20;
+  const y = value => bottom - (value - low) / (high - low) * (bottom - top);
+  ctx.font = '10px system-ui';
+  ctx.fillStyle = '#a2b8cc';
+  ctx.strokeStyle = '#2a3b4d';
+  ctx.lineWidth = 1;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'right';
+  for (const value of [low, (low + high) / 2, high]) {
+    const row = y(value);
+    ctx.beginPath();
+    ctx.moveTo(left, row);
+    ctx.lineTo(right, row);
+    ctx.stroke();
+    ctx.fillText(Math.round(value), left - 4, row);
+  }
+  ctx.fillText('Latest', right, bottom + 12);
+  ctx.textAlign = 'left';
+  ctx.fillText('−12 s', left, bottom + 12);
+
+  ctx.lineWidth = 1.6;
+  PLOT_COLORS.forEach((color, i) => {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    let drawing = false;
+    for (const {packet, at, interrupted} of visible) {
+      if (!raw && !(packet.valid & (1 << i))) {
+        drawing = false;
+        continue;
+      }
+      const x = right + (at - end) * (right - left) / PLOT_WINDOW;
+      const row = y(raw ? packet.raw[i] : packet.level[i] / 10);
+      if (interrupted || !drawing) ctx.moveTo(x, row);
+      ctx.lineTo(x + (interrupted || !drawing ? 0.5 : 0), row);
+      drawing = true;
+    }
+    ctx.stroke();
+  });
+}
+
+function refreshLiveTelemetry(now) {
+  const latest = samples.at(-1);
+  let status = bridgeConnected ? 'Waiting for Arduino packets' : 'Bridge disconnected';
+  if (latest) {
+    const age = now - latest.at;
+    const span = latest.at - samples[0].at;
+    if (bridgeConnected) {
+      status = age >= LIVE_TIMEOUT ? 'No fresh packets for ' + (age / 1000).toFixed(1) + ' s' :
+        span > 0 ? (1000 * (samples.length - 1) / span).toFixed(1) + ' packets/s' : 'Receiving';
+    }
+    const gap = Math.max(0, ...samples.slice(1).map(sample => sample.gap));
+    if (gap) status += ' · longest recent gap ' + Math.round(gap) + ' ms';
+    const {raw, valid, fault, level} = latest.packet;
+    raw.forEach((value, i) => {
+      const pin = 1 << i;
+      const detail = fault & pin ? 'rail' : valid & pin ? Math.round(level[i] / 10) + '%' : 'uncalibrated';
+      $('liveReading' + i).textContent = value + ' · ' + detail;
+    });
+  }
+  $('liveConnection').textContent = status;
+  drawLivePlot(now);
+}
+
+function applyLivePacket(packet, now) {
+  if (!packet?.motion) return;
+  recordLiveSample(packet, now);
+  if (!displayHold && !document.hidden) displayedMotion = packet.motion;
+  BRUTUSTrials.ingest(packet, now, displayedMotion?.command);
+}
+
+function recordTrialPose(now) {
+  if (!BRUTUSTrials.isActive()) return;
+  const latest = samples.at(-1);
+  const packet = freshPacket(now);
+  const pauseReason = displayHold ? 'display_stop' : document.hidden ? 'tab_hidden' :
+    !bridgeConnected ? 'bridge_disconnected' : !packet ? 'no_fresh_packets' : packet.motion.pause;
+  const action = !displayHold && !document.hidden ? packet?.motion.command : null;
+  const at = performance.now();
+  BRUTUSTrials.capturePose(at, latest?.packet, action, {
+    motion: displayedMotion, pauseReason,
+    packetAge: latest ? Math.max(0, at - latest.at) : undefined,
+  });
+}
+
+function refreshLive(now) {
+  refreshLiveTelemetry(now);
+  const packet = freshPacket(now);
+  const motion = packet?.motion;
+  const stopped = displayHold || motion?.stopped === 1;
+  BRUTUSTrials.refresh(packet, stopped);
+  if (recording) $('csvStatus').textContent = `Recording · ${recording.rows.length} readings`;
+  let status = 'Waiting for fresh GIGA motion data';
+  if (motion?.stopped) status = PAUSE_LABELS.stop_latched;
+  else if (displayHold) status = 'Display held by STOP';
+  else if (BRUTUSTrials.isCalibrating()) status = 'Requesting calibration';
+  else if (packet && packet.stage <= 1) status = 'Calibration: keep all muscles relaxed';
+  else if (packet && packet.stage < 10) {
+    const input = calibrationInputs[Math.floor((packet.stage - 2) / 2)];
+    status = packet.stage % 2 ? 'Calibrate now: activate ' + input : 'Get ready to activate ' + input;
+  } else if (motion) status = PAUSE_LABELS[motion.pause] ?? 'Movement controlled by the GIGA';
+  const liveStatus = $('liveStatus');
+  if (liveStatus.textContent !== status) liveStatus.textContent = status;
+  $('cmds').textContent = motion && !displayHold ? COMMAND_LABELS[motion.command] : 'Hold';
+  $('stop').textContent = motion?.stopped ? 'Release GIGA STOP' : 'STOP (Space)';
+  $('stop').classList.toggle('latched', Boolean(stopped));
+  $('stop').disabled = stopBusy;
+  const latest = samples.at(-1)?.packet;
+  refreshCalibrationValues(latest);
+  $('saveProfile').disabled = stopped || !currentProfile(packet);
+  const failed = latest?.stage === 10 ? calibrationInputs.filter((_, i) => !(latest.valid & (1 << i))) : [];
+  $('liveCalibration').hidden = !failed.length;
+  $('liveCalibration').textContent = failed.length ? failed.join(', ') + ' did not calibrate. Check each cue in Raw ADC.' : '';
+}
+
+$('plotMode').onchange = () => drawLivePlot(performance.now());
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    recordTrialPose(performance.now());
+    BRUTUSTrials.cancel();
+  }
+});
+
+
+/* Receive GIGA telemetry through the local Python bridge. */
+if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+  const events = new EventSource('/events');
+  events.onopen = () => { bridgeConnected = true; };
+  events.onmessage = event => {
+    let packet;
+    try {
+      packet = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    applyLivePacket(packet, performance.now());
+  };
+  events.onerror = () => {
+    bridgeConnected = false;
+    recordTrialPose(performance.now());
+  };
+}
+
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
