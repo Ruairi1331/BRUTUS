@@ -1,3 +1,5 @@
+# Python code written by Kevin & Ruairi
+
 """Receive BRUTUS v1 UDP packets on the laptop and check link continuity."""
 import argparse
 import csv
