@@ -1,3 +1,5 @@
+// Written by Kevin
+
 /* Calibration requests, guided trial cues, and CSV export. */
 const BRUTUSTrials = (() => {
   const el = id => document.getElementById(id);
