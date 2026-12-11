@@ -1,15 +1,84 @@
-BRUTUS has the three parts you expected: Arduino firmware → Python bridge → browser viewer. Each part has a few supporting files. For normal use, you upload the .ino once and then open Start-BRUTUS-Motion.cmd.
-File in Brutus Final	What it does
-brutus_giga_motion_udp_fix.ino	Reads A0–A3, runs calibration, and sends EMG readings and the arm pose over Wi-Fi at 50 Hz.
-motion_control.h	Contains the movement rules and joint calculations. The .ino includes it automatically. Keep it in the same sketch folder.
-bridge_motion.py	Receives the GIGA’s UDP packets, serves the viewer, and relays calibration and STOP requests back to the board.
-wifi_check.py	Checks packet loss and timing when run by itself. The bridge also imports its packet decoder, so keep the file beside the bridge. Run the Wi-Fi checker only when the bridge is closed.
-brutus_motion.html	Shows the arm, the four EMG traces, and the controls.
-motion_trials.js	Handles the guided cues and CSV exports used by the viewer.
-vendor/three.min.js and vendor/OrbitControls.js	Draw the 3D arm and let you rotate the camera. Keeping these files locally lets the viewer load without internet access.
-vendor/LICENSE	The license that goes with the bundled 3D library.
-Start-BRUTUS-Motion.cmd	The Windows shortcut that starts Python and opens the viewer.
-README.md	The setup and troubleshooting instructions.
+BRUTUS FINAL FILE GUIDE
+======================
 
+The Arduino GIGA reads four EMG sensors, decides which movement to make
+and calculates the joint angles. The Python bridge passes that data to
+the browser, which displays the virtual arm and the live EMG graph.
+Calibration and STOP requests go back to the GIGA through the bridge.
 
-__pycache__ and motion-recordings are generated when you run the project. You can leave both out of a clean submission copy. Keep any recorded CSVs you want to use as testing evidence.
+HOW TO START
+------------
+1. Open brutus_giga_code/brutus_giga_code.ino in the Arduino IDE and
+   upload it to the GIGA if it needs the final firmware. Keep
+   motion_control.h beside the sketch.
+2. Connect the GIGA and laptop to the Wi-Fi configured in the sketch.
+3. Run Start-BRUTUS-Motion.cmd. It starts the bridge, opens the viewer at
+   http://127.0.0.1:8020 and turns on CSV packet recording.
+4. Use Start calibration in the viewer and follow the prompts.
+
+ARDUINO FILES
+-------------
+brutus_giga_code/brutus_giga_code.ino
+    Reads the MyoWare envelope signals on A0-A3 at 100 Hz and runs
+    calibration. Sends readings, the selected movement and the arm pose
+    at a nominal 50 Hz to UDP port 5025 on the laptop. The GIGA listens
+    for calibration and STOP requests on UDP port 5026.
+
+brutus_giga_code/motion_control.h
+    Contains the rules for forward raise, side raise, both sweep
+    directions, elbow bend and hand grip. It calculates the joint angles
+    and targets. The sketch includes this file when it compiles.
+
+LAPTOP AND VIEWER FILES
+-----------------------
+Start-BRUTUS-Motion.cmd
+    Windows launcher for the bridge, web viewer and packet recording.
+
+bridge_motion.py
+    Receives the GIGA's UDP packets, checks them and serves the viewer.
+    It keeps the browser updated and sends calibration and STOP requests
+    back to the board.
+
+brutus_motion.html
+    Displays the virtual arm, the four coloured EMG traces and the
+    current movement. It also provides the calibration and STOP controls.
+
+motion_trials.js
+    Runs the guided movement cues and exports trial CSVs. These include
+    the cue, EMG readings, joint angles and targets, selected movement
+    and pause reason.
+
+wifi_check.py
+    Checks the packet rate, missing packets and gaps between packets.
+    The bridge also imports its packet decoder, so keep both Python
+    files together. Close the bridge before running the checker on its
+    own because both use UDP port 5025.
+
+vendor/three.min.js
+    The bundled Three.js library that draws the virtual arm.
+
+vendor/OrbitControls.js
+    Lets the user rotate and zoom the camera. Both graphics files are
+    stored locally so the viewer can load without internet access.
+
+vendor/LICENSE
+    Licence for the bundled graphics library and controls.
+
+LOGS AND DOCUMENTATION
+----------------------
+motion-recordings/
+    Timestamped CSV packet logs produced by the bridge when recording
+    is enabled. Guided-trial CSVs are downloaded separately from the
+    browser and include the movement cues.
+
+__pycache__/
+    Temporary files created automatically by Python.
+
+README.md
+    Additional setup and troubleshooting notes.
+
+FilesExplaination.txt
+    Earlier file guide. Use the sketch name shown in this guide.
+
+FilesExplanation.txt
+    This file guide for the Brutus Final folder.
