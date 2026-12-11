@@ -9,6 +9,7 @@ import json
 import socket
 from time import monotonic
 
+# The bridge and this checker use the same UDP port, so run one at a time.
 UDP_PORT = 5025
 UINT32_MAX = 0xFFFFFFFF
 MOTION_COMMANDS = ('hold', 'home', 'shoulder_rotation', 'shoulder_lift', 'elbow', 'hand_grip',
@@ -16,6 +17,7 @@ MOTION_COMMANDS = ('hold', 'home', 'shoulder_rotation', 'shoulder_lift', 'elbow'
 MOTION_REASONS = ('', 'calibration_in_progress', 'release_to_arm', 'input_rail_fault',
                   'no_calibrated_channels', 'no_clear_command', 'shoulder_needs_reset',
                   'stop_latched', 'at_rest', 'target_reached', 'joint_limit')
+# The GIGA sends joint angles in hundredths of a degree, so 9000 means 90 degrees.
 JOINT_LIMITS = ((-1000, 9000), (-6000, 9000), (0, 13500), (0, 9000), (-9000, 5500))
 FIELD_RANGES = {
     'v': (1, 1), 'boot': (1, UINT32_MAX), 'seq': (0, UINT32_MAX),
@@ -32,6 +34,7 @@ def valid_integer(value, low, high):
 
 
 def decode_packet(data):
+    # The bridge uses this check too, so both programs reject the same malformed packets.
     try:
         packet = json.loads(data.decode('utf-8').strip())
     except (UnicodeDecodeError, ValueError, RecursionError):
@@ -41,17 +44,20 @@ def decode_packet(data):
     for key, (low, high) in FIELD_RANGES.items():
         if not valid_integer(packet.get(key), low, high):
             return None
+    # Check all four channels. Raw readings are 12-bit, and 1000 means 100% activation.
     for key, limit in {'raw': 4095, 'level': 1000}.items():
         values = packet.get(key)
         if not isinstance(values, list) or len(values) != 4:
             return None
         if not all(valid_integer(value, 0, limit) for value in values):
             return None
+    # A ready packet must show a finished calibration and no faults on the calibrated channels.
     if packet['ready']:
         if packet['stage'] != 10 or not packet['valid'] or packet['fault'] & packet['valid']:
             return None
     elif packet['elbow'] or packet['grip']:
         return None
+    # Older sketches can send readings on their own. Check commands and angles when motion data is present.
     if 'motion' in packet:
         motion = packet['motion']
         if (not isinstance(motion, dict) or motion.get('command') not in MOTION_COMMANDS
@@ -71,6 +77,7 @@ def decode_packet(data):
 
 def watch(receiver, duration, source, writer):
     counts = dict(valid=0, invalid=0, ignored=0, missing=0, duplicate=0, late=0, restarts=0)
+    # Use a steady clock for the test so changes to the computer's time do not affect the gaps.
     started = monotonic()
     deadline = started + duration
     boot = sequence = None
@@ -79,6 +86,7 @@ def watch(receiver, duration, source, writer):
     fresh_packets = 0
     max_gap = 0.0
     while (remaining := deadline - monotonic()) > 0:
+        # Only wait for as long as is left in the test.
         receiver.settimeout(remaining)
         try:
             data, (sender, _) = receiver.recvfrom(65535)
@@ -94,11 +102,13 @@ def watch(receiver, duration, source, writer):
         if packet is None:
             counts['invalid'] += 1
             continue
+        # If no IP was given, use the sender of the first valid packet for the rest of the test.
         if source is None:
             source = sender
         counts['valid'] += 1
         current_boot, current_seq = packet['boot'], packet['seq']
         status = 'first' if boot is None else 'ok'
+        # The boot ID changes after a restart. Count any packets from a previous boot as late.
         if current_boot in retired_boots:
             status = 'late'
         elif boot is not None and current_boot != boot:
@@ -106,6 +116,7 @@ def watch(receiver, duration, source, writer):
             status = 'restart'
             counts['restarts'] += 1
         elif boot is not None:
+            # Compare sequence numbers even when the counter wraps back to zero.
             advance = (current_seq - sequence) & UINT32_MAX
             if advance == 0:
                 status = 'duplicate'
@@ -113,10 +124,12 @@ def watch(receiver, duration, source, writer):
                 status = 'late'
             elif advance > 1:
                 status = 'gap'
+                # A jump of three means two packets were skipped in the sequence.
                 counts['missing'] += advance - 1
         if status in ('duplicate', 'late'):
             counts[status] += 1
         else:
+            # Use new packets in order when calculating the longest gap.
             if first_fresh_at is None:
                 first_fresh_at = now
             if last_fresh_at is not None:
@@ -131,6 +144,7 @@ def watch(receiver, duration, source, writer):
                 *packet['raw'], *packet['level'], status,
             ])
     rate = 0.0
+    # Divide the number of intervals by the time between the first and last fresh packets.
     if fresh_packets > 1 and last_fresh_at > first_fresh_at:
         rate = (fresh_packets - 1) / (last_fresh_at - first_fresh_at)
     print(f'Sender: {source or "none"} | Fresh packets: {fresh_packets} | Observed rate: {rate:.1f} Hz')
@@ -160,6 +174,7 @@ def main():
             print(f'Listening on UDP {UDP_PORT} for {args.seconds} seconds.', flush=True)
             if args.csv is None:
                 return watch(receiver, args.seconds, source, None)
+            # Create a new CSV so we keep any results from an earlier test.
             with open(args.csv, 'x', newline='', encoding='utf-8') as log:
                 writer = csv.writer(log)
                 writer.writerow(CSV_HEADER)
