@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 from wifi_check import UDP_PORT, UINT32_MAX, decode_packet, valid_integer
 
+# The browser opens the simulator on the laptop. The GIGA sends its data over UDP.
 HTTP_PORT = 8020
 URL = f'http://127.0.0.1:{HTTP_PORT}'
 ROOT = Path(__file__).resolve().parent
@@ -41,11 +42,13 @@ class MotionBridge:
     def __init__(self, udp, log):
         self.udp = udp
         self.log = log
+        # Keep the most recent packet so the browser can show the latest readings and arm pose.
         self.latest = None
         self.changed = threading.Condition()
         self.control = threading.Lock()
         self.done = threading.Event()
 
+    # Listen for packets in the background while the web server runs.
     def listen(self):
         while not self.done.is_set():
             try:
@@ -59,6 +62,7 @@ class MotionBridge:
             self.receive(data, sender, time.monotonic_ns())
 
     def receive(self, data, sender, received_ns):
+        # Each GIGA packet should contain one line of JSON so it can be sent to the browser as one event.
         wire = data.strip()
         if sender[1] != UDP_PORT + 1 or b'\r' in wire or b'\n' in wire:
             return
@@ -68,14 +72,18 @@ class MotionBridge:
         with self.changed:
             previous = self.latest
             if previous:
+                # Keep using the current sender while it is still sending packets.
                 if sender != previous.sender and received_ns - previous.received_ns < 2_000_000_000:
                     return
                 if sender == previous.sender and packet['boot'] == previous.packet['boot']:
+                    # Check the packet order and allow the sequence number to roll back to zero.
                     advance = (packet['seq'] - previous.packet['seq']) & UINT32_MAX
                     if not 0 < advance < 0x80000000:
                         return
             self.latest = Frame(sender, received_ns, packet, wire)
+            # Wake up the browser stream and any control request waiting for a reply.
             self.changed.notify_all()
+        # Save the readings, movement command and pause reason if recording is enabled.
         if self.log:
             writer, stream = self.log
             motion = packet['motion']
@@ -88,6 +96,7 @@ class MotionBridge:
                 self.log = None
 
     def request(self, stopped=None):
+        # Send one control request at a time and use a recent packet to find the GIGA.
         with self.control, self.changed:
             latest = self.latest
             if not latest or time.monotonic_ns() - latest.received_ns > 1_000_000_000:
@@ -96,10 +105,12 @@ class MotionBridge:
             motion = packet['motion']
             if stopped is None and (packet['stage'] < 10 or motion['stopped']):
                 return 409, 'Wait for calibration to finish and release STOP before calibrating.'
+            # Use a new request ID so we can tell when the GIGA has replied to this command.
             previous = packet['calRequest'] if stopped is None else motion['stopRequest']
             request_id = secrets.randbelow(UINT32_MAX) + 1
             while request_id == previous:
                 request_id = secrets.randbelow(UINT32_MAX) + 1
+            # Include the boot ID so the command is for the GIGA session that sent the packet.
             boot = packet['boot']
             command = f'CAL {boot} {request_id}' if stopped is None else f'STOP {boot} {request_id} {int(stopped)}'
 
@@ -112,6 +123,7 @@ class MotionBridge:
                     return state['calRequest'] == request_id and state['stage'] < 10
                 return state['motion']['stopRequest'] == request_id and state['motion']['stopped'] == int(stopped)
 
+            # Give the GIGA 0.4 seconds to reply and try up to three times.
             for _ in range(3):
                 self.udp.sendto(command.encode('ascii'), latest.sender)
                 if self.changed.wait_for(confirmed, timeout=0.4):
@@ -135,6 +147,7 @@ class Viewer(BaseHTTPRequestHandler):
 
     def do_GET(self):
         bridge = self.server.bridge
+        # Load the simulator and its scripts from the project folder.
         if self.path in ASSETS:
             path = ROOT / ASSETS[self.path]
             try:
@@ -152,6 +165,7 @@ class Viewer(BaseHTTPRequestHandler):
 
     def stream_events(self, bridge):
         self.send_response(200)
+        # Keep this connection open so the browser gets new readings as they arrive.
         self.send_header('Content-Type', 'text/event-stream')
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
@@ -165,12 +179,14 @@ class Viewer(BaseHTTPRequestHandler):
                     if bridge.done.is_set():
                         break
                     seen = bridge.latest
+                # Send packets less than 250 ms old. Otherwise, keep the connection open without sending old data.
                 fresh = updated and seen and time.monotonic_ns() - seen.received_ns < 250_000_000
                 self.wfile.write(b'data: ' + seen.wire + b'\n\n' if fresh else b': keepalive\n\n')
         except OSError:
             pass  # Browser closed the tab or disconnected.
 
     def do_POST(self):
+        # Check the control header and the browser address before passing requests to the GIGA.
         if self.headers.get('X-Brutus-Control') != '1' or self.headers.get('Origin') not in (
                 None, URL, f'http://localhost:{HTTP_PORT}'):
             return self.result(403, 'Open the BRUTUS viewer on localhost.')
@@ -204,6 +220,7 @@ def main():
     args = parser.parse_args()
     with ExitStack() as files:
         udp = files.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        # On Windows, reserve the UDP port for this bridge.
         if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             udp.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         try:
@@ -213,6 +230,7 @@ def main():
         except OSError as error:
             parser.exit(1, f'Close the other BRUTUS bridge or Wi-Fi checker first. {error}\n')
         log = None
+        # Make a new CSV for this run so the older recordings are kept.
         if args.record:
             folder = ROOT / 'motion-recordings'
             folder.mkdir(exist_ok=True)
@@ -235,6 +253,7 @@ def main():
         except KeyboardInterrupt:
             pass
         finally:
+            # Let the receiver and browser streams stop before closing the connections.
             bridge.done.set()
             with bridge.changed:
                 bridge.changed.notify_all()
@@ -243,3 +262,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
